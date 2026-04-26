@@ -1,0 +1,109 @@
+# ─────────────────────────────────────────────
+# Общие настройки для всех Airflow-контейнеров
+# ─────────────────────────────────────────────
+x-airflow-common:
+  &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile.airflow
+  environment:
+    &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+    AIRFLOW__CORE__FERNET_KEY: 'ZmDfcTF7_60GrrY167zsiPd67pEvs0aGOv2oasOM1Pg='
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'true'
+    AIRFLOW__LOGGING__LOG_LEVEL: 'INFO'
+    # Spark запускается в local-режиме прямо внутри Airflow-контейнера
+    SPARK_MASTER: 'local[*]'
+    # Строка подключения к базе weather
+    WEATHER_DB_CONN: 'postgresql://weather:weather@postgres:5432/weather'
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./spark:/opt/airflow/spark
+    - ./scripts:/opt/airflow/scripts
+    - ./data:/data
+    - airflow-logs:/opt/airflow/logs
+  depends_on:
+    &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+# ─────────────────────────────────────────────
+# Сервисы
+# ─────────────────────────────────────────────
+services:
+
+  # ── PostgreSQL ────────────────────────────
+  postgres:
+    image: postgres:15
+    container_name: weather_postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01_init_weather.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5433:5432"   # 5432 может быть занят локальным PostgreSQL
+    restart: unless-stopped
+
+  # ── Airflow: инициализация БД и создание пользователя ──
+  airflow-init:
+    <<: *airflow-common
+    container_name: weather_airflow_init
+    command: >
+      bash -c "
+        airflow db migrate &&
+        airflow users create \
+          --username admin \
+          --firstname Admin \
+          --lastname User \
+          --role Admin \
+          --email admin@example.com \
+          --password admin &&
+        echo 'Airflow initialized successfully'
+      "
+    restart: "no"
+
+  # ── Airflow: веб-интерфейс ────────────────
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: weather_airflow_webserver
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # ── Airflow: планировщик ──────────────────
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: weather_airflow_scheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+# ─────────────────────────────────────────────
+# Тома
+# ─────────────────────────────────────────────
+volumes:
+  postgres-data:
+  airflow-logs:

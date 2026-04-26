@@ -1,0 +1,21 @@
+# Данные (не коммитим сырые и обработанные файлы)
+data/raw/
+data/processed/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Airflow
+logs/
+airflow.db
+airflow.cfg
+
+# IDE
+.idea/
+.vscode/
+*.swp
